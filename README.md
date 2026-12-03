@@ -73,7 +73,7 @@ codenixia-business-assistant/
 
 ```powershell
 # 1. Clone and enter the repository
-git clone <your-github-repo-url>
+git clone https://github.com/SanskrutiHarne72/codenixia-business-assistant.git
 cd codenixia-business-assistant
 
 # 2. Create a virtual environment
@@ -93,7 +93,7 @@ Copy-Item .env.example .env
 ### macOS / Linux
 
 ```bash
-git clone <your-github-repo-url>
+git clone https://github.com/SanskrutiHarne72/codenixia-business-assistant.git
 cd codenixia-business-assistant
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
