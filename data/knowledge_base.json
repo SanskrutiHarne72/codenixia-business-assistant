@@ -1,0 +1,51 @@
+[
+  {
+    "id": "company_overview",
+    "category": "Company",
+    "title": "About Codenixia",
+    "keywords": ["codenixia", "company", "about", "pune", "who", "website", "overview", "contact"],
+    "content": "Codenixia is a technology and AI automation organization based in Pune, India (www.codenixia.com). Codenixia focuses on practical AI/LLM engineering, intelligent business automation workflows, and hands-on industry training through its AI / LLM / Automation Internship Program."
+  },
+  {
+    "id": "internship_program",
+    "category": "Courses & Internship",
+    "title": "AI / LLM / Automation Internship Program",
+    "keywords": ["internship", "program", "course", "training", "student", "curriculum", "learn", "syllabus", "selection", "assessment"],
+    "content": "The Codenixia AI / LLM / Automation Internship Program trains aspiring engineers in building production-ready AI assistants, LLM integrations (OpenAI, Gemini, LangChain), lead & data pipelines, automation workflows, and cloud deployment. Shortlisted candidates complete a practical Round-1 assessment demonstrating end-to-end execution, system design, and deployment."
+  },
+  {
+    "id": "business_automation",
+    "category": "Business Services",
+    "title": "Business Process & Workflow Automation",
+    "keywords": ["automation", "workflow", "business", "process", "crm", "email", "webhook", "integration", "efficiency"],
+    "content": "Codenixia builds end-to-end business automation solutions including automated lead capture and qualification, CRM and database synchronization, instant email/Slack notifications, webhook integrations, and AI-assisted customer response workflows."
+  },
+  {
+    "id": "custom_chatbots",
+    "category": "Business Services",
+    "title": "Custom AI Chatbots & Knowledge Assistants",
+    "keywords": ["chatbot", "assistant", "rag", "llm", "gemini", "openai", "support", "bot", "knowledge base"],
+    "content": "We design custom AI chatbots tailored to business websites, internal operations, and educational platforms. Solutions combine modern LLMs with structured knowledge retrieval (RAG), conversation memory, input guardrails, and seamless handoff to human teams."
+  },
+  {
+    "id": "pricing_and_consultation",
+    "category": "Pricing & Enrollment",
+    "title": "Pricing, Enrollment & Consultation",
+    "keywords": ["price", "pricing", "cost", "fee", "fees", "enroll", "enrollment", "apply", "hire", "quote", "consultation", "demo", "book", "schedule"],
+    "content": "Project pricing and program enrollment depend on scope and cohort schedule. Prospective clients and internship applicants can submit their details through the Lead Capture Form to receive a tailored consultation, program details, or a custom project quote."
+  },
+  {
+    "id": "tech_stack",
+    "category": "Technology",
+    "title": "Supported Technology Stack",
+    "keywords": ["python", "fastapi", "streamlit", "flask", "sqlite", "mongodb", "docker", "cloud", "api", "stack", "tech"],
+    "content": "Typical Codenixia solutions use Python (FastAPI, Flask, Streamlit), modern web frontends, OpenAI / Gemini APIs, SQLite / PostgreSQL / MongoDB for storage, and Dockerized cloud deployment for reliable public hosting."
+  },
+  {
+    "id": "support_hours",
+    "category": "Support",
+    "title": "Support & Response Timeline",
+    "keywords": ["hours", "support", "reply", "response", "time", "turnaround", "reach", "email"],
+    "content": "Our assistant is available 24/7 for instant business and program queries. Submitted lead requests are automatically logged, scored, and queued for team follow-up, typically within 1 business day."
+  }
+]

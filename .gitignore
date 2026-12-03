@@ -1,0 +1,28 @@
+# Python & virtual environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Runtime database & generated artifacts
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.log
+data/assistant.db
+data/assistant.db-journal
+data/outbox/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
