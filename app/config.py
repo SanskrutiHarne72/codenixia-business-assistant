@@ -1,4 +1,4 @@
-"""Application configuration loaded from environment variables."""
+"""Application configuration loaded from environment variables or Streamlit secrets."""
 
 from dataclasses import dataclass
 import os
@@ -8,6 +8,22 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+
+def _read_setting(key: str, default: str = "") -> str:
+    """Read a config value from environment variables first, then st.secrets if available."""
+    env_val = os.getenv(key)
+    if env_val is not None and env_val.strip() != "":
+        return env_val.strip()
+    try:
+        import streamlit as st
+
+        if key in st.secrets:
+            secret_val = st.secrets[key]
+            return str(secret_val).strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return default
 
 
 @dataclass(frozen=True)
@@ -44,7 +60,6 @@ class Settings:
             return "gemini" if self.gemini_api_key else "fallback"
         if requested == "openai":
             return "openai" if self.openai_api_key else "fallback"
-        # auto mode
         if self.gemini_api_key:
             return "gemini"
         if self.openai_api_key:
@@ -65,25 +80,25 @@ def _resolve_path(raw: str, default_rel: str) -> Path:
 
 
 def get_settings() -> Settings:
-    """Build Settings from current environment variables."""
+    """Build Settings from current environment variables or Streamlit secrets."""
     return Settings(
-        app_name=os.getenv("APP_NAME", "Codenixia AI Business Automation Assistant"),
-        app_env=os.getenv("APP_ENV", "development"),
-        port=int(os.getenv("PORT", "8000")),
-        database_path=_resolve_path(os.getenv("DATABASE_PATH", ""), "data/assistant.db"),
-        outbox_dir=_resolve_path(os.getenv("OUTBOX_DIR", ""), "data/outbox"),
+        app_name=_read_setting("APP_NAME", "Codenixia AI Business Automation Assistant"),
+        app_env=_read_setting("APP_ENV", "development"),
+        port=int(_read_setting("PORT", "8501")),
+        database_path=_resolve_path(_read_setting("DATABASE_PATH", ""), "data/assistant.db"),
+        outbox_dir=_resolve_path(_read_setting("OUTBOX_DIR", ""), "data/outbox"),
         knowledge_base_path=BASE_DIR / "data" / "knowledge_base.json",
-        llm_provider=os.getenv("LLM_PROVIDER", "auto"),
-        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
-        openai_api_key=os.getenv("OPENAI_API_KEY", "").strip(),
-        openai_model=os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip(),
-        admin_passcode=os.getenv("ADMIN_PASSCODE", "").strip(),
-        smtp_host=os.getenv("SMTP_HOST", "").strip(),
-        smtp_port=int(os.getenv("SMTP_PORT", "587")),
-        smtp_user=os.getenv("SMTP_USER", "").strip(),
-        smtp_pass=os.getenv("SMTP_PASS", "").strip(),
-        smtp_use_tls=os.getenv("SMTP_USE_TLS", "true").strip().lower() == "true",
-        notify_email=os.getenv("NOTIFY_EMAIL", "").strip(),
-        automation_webhook_url=os.getenv("AUTOMATION_WEBHOOK_URL", "").strip(),
+        llm_provider=_read_setting("LLM_PROVIDER", "auto"),
+        gemini_api_key=_read_setting("GEMINI_API_KEY", ""),
+        gemini_model=_read_setting("GEMINI_MODEL", "gemini-2.5-flash"),
+        openai_api_key=_read_setting("OPENAI_API_KEY", ""),
+        openai_model=_read_setting("OPENAI_MODEL", "gpt-4o-mini"),
+        admin_passcode=_read_setting("ADMIN_PASSCODE", ""),
+        smtp_host=_read_setting("SMTP_HOST", ""),
+        smtp_port=int(_read_setting("SMTP_PORT", "587")),
+        smtp_user=_read_setting("SMTP_USER", ""),
+        smtp_pass=_read_setting("SMTP_PASS", ""),
+        smtp_use_tls=_read_setting("SMTP_USE_TLS", "true").lower() == "true",
+        notify_email=_read_setting("NOTIFY_EMAIL", ""),
+        automation_webhook_url=_read_setting("AUTOMATION_WEBHOOK_URL", ""),
     )

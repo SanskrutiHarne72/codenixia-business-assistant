@@ -1,11 +1,16 @@
-"""End-to-end API, automation workflow, storage, security, and edge-case tests."""
+"""End-to-end backend logic and Streamlit UI tests using pytest and AppTest."""
 
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+import pytest
+from streamlit.testing.v1 import AppTest
 
 from app.config import BASE_DIR, Settings
-from app.main import create_app
+from app.database import Database
+from app.models import ChatRequest, LeadCreateRequest
+from app.services.automation import AutomationEngine
+from app.services.knowledge_base import KnowledgeBase
+from app.services.llm_service import LLMService, classify_intent
 
 
 def build_test_settings(
@@ -18,7 +23,7 @@ def build_test_settings(
     return Settings(
         app_name="Codenixia Test Assistant",
         app_env="test",
-        port=8000,
+        port=8501,
         database_path=tmp_path / "test_assistant.db",
         outbox_dir=tmp_path / "outbox",
         knowledge_base_path=BASE_DIR / "data" / "knowledge_base.json",
@@ -38,183 +43,43 @@ def build_test_settings(
     )
 
 
-def test_health_and_frontend_served(tmp_path: Path) -> None:
-    app = create_app(build_test_settings(tmp_path))
-    client = TestClient(app)
+def test_knowledge_base_intent_and_llm_fallback(tmp_path: Path, monkeypatch) -> None:
+    settings = build_test_settings(tmp_path, llm_provider="gemini", gemini_api_key="dummy")
+    kb = KnowledgeBase(settings.knowledge_base_path)
+    llm = LLMService(settings)
 
-    health = client.get("/api/health")
-    assert health.status_code == 200
-    body = health.json()
-    assert body["status"] == "ok"
-    assert body["llm_provider_mode"] == "fallback"
+    # Multi-word keyword & greeting+domain intent
+    entries_kb = kb.search("How do your knowledge base assistants work?")
+    assert any(e.id == "custom_chatbots" for e in entries_kb)
 
-    index = client.get("/")
-    assert index.status_code == 200
-    assert "Codenixia Assistant" in index.text
-    assert "<textarea" in index.text
-    assert "leadPriorityFilter" in index.text
+    entries_hi = kb.search("Hello, tell me about Codenixia")
+    assert classify_intent("Hello, tell me about Codenixia", entries_hi) == "domain_query"
+    assert classify_intent("Hi, pricing?", []) == "high_intent"
+    assert classify_intent("?", []) == "unclear"
 
+    # Simulated Gemini outage degrades gracefully
+    def raise_error(*args, **kwargs):
+        raise RuntimeError("Upstream outage")
 
-def test_chatbot_conversation_flow_and_edge_cases(tmp_path: Path) -> None:
-    app = create_app(build_test_settings(tmp_path))
-    client = TestClient(app)
-    session_id = "test_session_01"
+    monkeypatch.setattr("app.services.llm_service.LLMService._call_gemini", raise_error)
+    reply, mode = llm.generate_chat_reply("Tell me about Codenixia", [], entries_hi, "domain_query")
+    assert mode == "fallback (gemini_unavailable)"
+    assert "Codenixia" in reply
 
-    # 1. Pure greeting
-    res_greet = client.post("/api/chat", json={"session_id": session_id, "message": "Hello!"})
-    assert res_greet.status_code == 200
-    assert res_greet.json()["intent"] == "greeting"
-
-    # 2. Greeting + domain query should answer domain, not generic greeting
-    res_greet_domain = client.post(
-        "/api/chat",
-        json={"session_id": session_id, "message": "Hello, tell me about Codenixia"},
-    )
-    assert res_greet_domain.status_code == 200
-    assert res_greet_domain.json()["intent"] == "domain_query"
-    assert "Pune" in res_greet_domain.json()["reply"]
-
-    # 3. Multi-word KB keyword ("knowledge base")
-    res_kb = client.post(
-        "/api/chat",
-        json={"session_id": session_id, "message": "How do your knowledge base assistants work?"},
-    )
-    assert res_kb.status_code == 200
-    assert "Custom AI Chatbots & Knowledge Assistants" in res_kb.json()["matched_topics"]
-
-    # 4. Greeting + high-intent short query ("Hi, pricing?")
-    res_short_intent = client.post(
-        "/api/chat",
-        json={"session_id": session_id, "message": "Hi, pricing?"},
-    )
-    assert res_short_intent.status_code == 200
-    assert res_short_intent.json()["intent"] == "high_intent"
-    assert res_short_intent.json()["suggest_lead_capture"] is True
-    assert res_short_intent.json()["automation_triggered"] is True
-
-    # 5. Context follow-up
-    res_followup = client.post(
-        "/api/chat",
-        json={"session_id": session_id, "message": "tell me more"},
-    )
-    assert res_followup.status_code == 200
-    assert len(res_followup.json()["reply"]) > 20
-
-    # 6. Unclear and off-topic queries
-    res_unclear = client.post("/api/chat", json={"session_id": session_id, "message": "?"})
-    assert res_unclear.status_code == 200
-    assert res_unclear.json()["intent"] == "unclear"
-
-    res_offtopic = client.post(
-        "/api/chat",
-        json={"session_id": session_id, "message": "Who won the football match in 1998?"},
-    )
-    assert res_offtopic.status_code == 200
-    assert res_offtopic.json()["intent"] == "general_or_unsupported"
-
-    # 7. History persisted & session_id path validated
-    hist = client.get(f"/api/chat/history/{session_id}")
-    assert hist.status_code == 200
-    assert len(hist.json()["messages"]) == 14
-
-    bad_hist = client.get("/api/chat/history/bad!")
-    assert bad_hist.status_code == 422
-
-    # 8. Validation checks: whitespace message and invalid session_id
-    bad_msg = client.post("/api/chat", json={"session_id": session_id, "message": "   "})
-    assert bad_msg.status_code == 422
-
-    bad_sess = client.post("/api/chat", json={"session_id": "bad session!", "message": "Hi"})
-    assert bad_sess.status_code == 422
+    # Validation checks
+    with pytest.raises(Exception):
+        ChatRequest(session_id="valid_01", message="   ")
+    with pytest.raises(Exception):
+        LeadCreateRequest(
+            full_name="A",
+            email="bad",
+            interest_area="AI & LLM Internship",
+            message="short",
+        )
 
 
-def test_lead_capture_automation_dashboard_and_csv(tmp_path: Path) -> None:
-    app = create_app(build_test_settings(tmp_path))
-    client = TestClient(app)
-
-    # Invalid lead payloads rejected
-    invalid = client.post(
-        "/api/leads",
-        json={
-            "full_name": "A",
-            "email": "not-an-email",
-            "interest_area": "AI & LLM Internship",
-            "message": "short",
-        },
-    )
-    assert invalid.status_code == 422
-
-    # Valid high-priority lead
-    create_res = client.post(
-        "/api/leads",
-        json={
-            "full_name": "Priya Kulkarni",
-            "email": "priya@example.com",
-            "phone": "+91 98220 11223",
-            "company_or_org": "Pune Tech Solutions",
-            "interest_area": "Business Process Automation",
-            "message": "We need an urgent AI chatbot and CRM lead automation workflow demo for our team.",
-            "source": "chat_handoff",
-        },
-    )
-    assert create_res.status_code == 201
-    payload = create_res.json()
-    lead = payload["lead"]
-    run = payload["automation_run"]
-
-    assert lead["priority"] == "High"
-    assert lead["lead_score"] >= 75
-    assert run["workflow_name"] == "lead_intake_pipeline"
-    assert run["status"] == "completed"
-    assert "local_outbox" in run["delivery_channel"]
-
-    # Second standard-priority lead
-    create_std = client.post(
-        "/api/leads",
-        json={
-            "full_name": "Meera Nair",
-            "email": "meera@example.com",
-            "interest_area": "General Inquiry",
-            "message": "Just browsing general information about your company.",
-        },
-    )
-    assert create_std.status_code == 201
-    assert create_std.json()["lead"]["priority"] == "Standard"
-
-    # Outbox artifacts written
-    assert (tmp_path / "outbox" / f"lead_{lead['id']}_notification.json").exists()
-    assert (tmp_path / "outbox" / f"lead_{lead['id']}_acknowledgement.eml").exists()
-
-    # Dashboard retrieval, priority filter, wildcard-safe search, and invalid filter rejection
-    dash_high = client.get("/api/dashboard?priority=High")
-    assert dash_high.status_code == 200
-    assert len(dash_high.json()["leads"]) == 1
-    assert dash_high.json()["leads"][0]["full_name"] == "Priya Kulkarni"
-
-    dash_wildcard = client.get("/api/dashboard?search=%25")
-    assert dash_wildcard.status_code == 200
-    assert len(dash_wildcard.json()["leads"]) == 0
-
-    bad_filter = client.get("/api/dashboard?priority=Critical")
-    assert bad_filter.status_code == 422
-
-    # Status update & 404 handling
-    patch_res = client.patch(f"/api/leads/{lead['id']}", json={"status": "qualified"})
-    assert patch_res.status_code == 200
-    assert patch_res.json()["lead"]["status"] == "qualified"
-
-    missing = client.patch("/api/leads/9999", json={"status": "closed"})
-    assert missing.status_code == 404
-
-    # CSV export
-    csv_res = client.get("/api/leads/export")
-    assert csv_res.status_code == 200
-    assert "text/csv" in csv_res.headers["content-type"]
-    assert "Priya Kulkarni" in csv_res.text
-
-
-def test_admin_passcode_protection_and_webhook_dispatch(tmp_path: Path, monkeypatch) -> None:
-    captured_webhooks = []
+def test_automation_workflow_sqlite_and_webhook(tmp_path: Path, monkeypatch) -> None:
+    captured = []
 
     class DummyResp:
         status_code = 200
@@ -223,84 +88,126 @@ def test_admin_passcode_protection_and_webhook_dispatch(tmp_path: Path, monkeypa
             return None
 
     def fake_post(url: str, json: dict, timeout: float):
-        captured_webhooks.append((url, json))
+        captured.append((url, json))
         return DummyResp()
 
     monkeypatch.setattr("app.services.automation.httpx.post", fake_post)
 
-    app = create_app(
-        build_test_settings(
-            tmp_path,
-            admin_passcode="secret123",
-            automation_webhook_url="https://example.invalid/webhook",
-        )
+    settings = build_test_settings(
+        tmp_path,
+        automation_webhook_url="https://example.invalid/webhook",
     )
-    client = TestClient(app)
+    db = Database(settings.database_path)
+    llm = LLMService(settings)
+    engine = AutomationEngine(db=db, llm=llm, settings=settings)
 
-    # Unauthenticated admin request blocked, including query-param bypass attempt
-    assert client.get("/api/dashboard").status_code == 401
-    assert client.get("/api/dashboard?passcode=secret123").status_code == 401
-    assert client.get("/api/leads/export?passcode=secret123").status_code == 401
-
-    # Authenticated via header allowed
-    assert client.get("/api/dashboard", headers={"X-Admin-Passcode": "secret123"}).status_code == 200
-    assert client.get("/api/leads/export", headers={"X-Admin-Passcode": "secret123"}).status_code == 200
-
-    # Lead triggers mocked webhook cleanly
-    res = client.post(
-        "/api/leads",
-        json={
-            "full_name": "Rohan Deshmukh",
-            "email": "rohan@example.com",
-            "interest_area": "AI & LLM Internship",
-            "message": "Interested in joining the upcoming AI & LLM internship cohort.",
-        },
-    )
-    assert res.status_code == 201
-    assert len(captured_webhooks) == 1
-    assert "webhook(200)" in res.json()["automation_run"]["delivery_channel"]
-
-
-def test_llm_error_gracefully_degrades_and_reports_fallback_honestly(tmp_path: Path, monkeypatch) -> None:
-    app = create_app(
-        build_test_settings(tmp_path, llm_provider="gemini", gemini_api_key="dummy-key")
+    lead, run = engine.execute_lead_intake_workflow(
+        {
+            "full_name": "Priya Kulkarni",
+            "email": "priya@example.com",
+            "phone": "+91 98220 11223",
+            "company_or_org": "Pune Tech Solutions",
+            "interest_area": "Business Process Automation",
+            "message": "We need an urgent AI chatbot and CRM workflow demo for our team.",
+            "source": "chat_handoff",
+        }
     )
 
-    def raise_api_error(*args, **kwargs):
-        raise RuntimeError("Simulated upstream LLM outage")
+    assert lead["priority"] == "High"
+    assert lead["lead_score"] >= 75
+    assert run["status"] == "completed"
+    assert "webhook(200)" in run["delivery_channel"]
+    assert len(captured) == 1
+    assert (tmp_path / "outbox" / f"lead_{lead['id']}_notification.json").exists()
+    assert (tmp_path / "outbox" / f"lead_{lead['id']}_acknowledgement.eml").exists()
 
-    monkeypatch.setattr("app.services.llm_service.LLMService._call_gemini", raise_api_error)
+    # Wildcard search escaping & status update
+    assert len(db.list_leads(search="%")) == 0
+    assert len(db.list_leads(search="Priya")) == 1
+    updated = db.update_lead_status(lead["id"], "qualified")
+    assert updated is not None and updated["status"] == "qualified"
+    assert "Priya Kulkarni" in db.export_leads_csv()
 
-    client = TestClient(app)
-    res = client.post(
-        "/api/chat",
-        json={"session_id": "resilience_01", "message": "Tell me about Codenixia"},
-    )
-    assert res.status_code == 200
-    data = res.json()
-    assert data["provider_mode"] == "fallback (gemini_unavailable)"
-    assert "Codenixia" in data["reply"]
 
-    # Also verify lead automation logs honest fallback when Gemini SDK fails
-    monkeypatch.setattr(
-        "app.services.llm_service.LLMService.draft_lead_brief_and_reply",
-        lambda self, lead_data, priority, score: {
-            "ai_summary": "Fallback summary",
-            "email_subject": "Subject",
-            "email_body": "Body",
-            "draft_mode": "fallback (gemini_unavailable)",
-        },
-    )
-    lead_res = client.post(
-        "/api/leads",
-        json={
-            "full_name": "Kiran Patil",
-            "email": "kiran@example.com",
-            "interest_area": "Custom Chatbot Development",
-            "message": "Need a custom AI chatbot for customer support.",
-        },
-    )
-    assert lead_res.status_code == 201
-    steps = lead_res.json()["automation_run"]["steps"]
-    ai_step = next(s for s in steps if s["step"] == "ai_drafting")
-    assert "fallback (gemini_unavailable)" in ai_step["detail"]
+def test_streamlit_multipage_end_to_end(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "st_test.db"))
+    monkeypatch.setenv("OUTBOX_DIR", str(tmp_path / "st_outbox"))
+    monkeypatch.setenv("LLM_PROVIDER", "fallback")
+    monkeypatch.setenv("ADMIN_PASSCODE", "")
+
+    app_path = str(BASE_DIR / "streamlit_app.py")
+    at = AppTest.from_file(app_path, default_timeout=30).run()
+    assert not at.exception
+    assert at.title[0].value == "Codenixia AI Assistant"
+
+    # 1. Send high-intent chat query
+    at.chat_input[0].set_value("What is the pricing and how do I enroll?").run()
+    assert not at.exception
+    assert len(at.chat_message) >= 2
+    # High-intent CTA button appears
+    cta_buttons = [b for b in at.button if b.label == "Submit lead details"]
+    assert len(cta_buttons) == 1
+
+    # 2. Switch to Lead Form and test invalid submission first
+    at.switch_page("app_pages/lead_form.py").run()
+    assert not at.exception
+    assert at.title[0].value == "Submit your inquiry"
+
+    at.text_input[0].set_value("A")
+    at.text_input[1].set_value("invalid-email")
+    at.text_area[0].set_value("short")
+    at.form_submit_button[0].click().run()
+    assert not at.exception
+    assert at.error
+
+    # 3. Valid Lead Form submission
+    at.text_input[0].set_value("Rohan Deshmukh")
+    at.text_input[1].set_value("rohan@example.com")
+    at.text_input[2].set_value("+91 9876543210")
+    at.text_input[3].set_value("Codenixia Labs")
+    at.selectbox[0].select("Business Process Automation")
+    at.text_area[0].set_value("We need an urgent custom AI chatbot and workflow automation demo.")
+    at.form_submit_button[0].click().run()
+    assert not at.exception
+    assert at.success
+
+    # 4. Switch to Admin Dashboard and verify KPIs, dataframe, and status update
+    at.switch_page("app_pages/admin_dashboard.py").run()
+    assert not at.exception
+    assert at.title[0].value == "Admin & automation dashboard"
+    assert at.metric[0].value == "1"  # Total leads
+    assert at.metric[1].value == "1"  # High-priority leads
+    assert len(at.dataframe[0].value) == 1
+
+    at.selectbox(key="status_select_1").select("qualified").run()
+    save_btn = next(b for b in at.button if b.label == "Save status")
+    save_btn.click().run()
+    assert not at.exception
+    assert at.dataframe[0].value.iloc[0]["status"] == "qualified"
+
+
+def test_streamlit_admin_passcode_gate(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "st_locked.db"))
+    monkeypatch.setenv("OUTBOX_DIR", str(tmp_path / "st_outbox"))
+    monkeypatch.setenv("LLM_PROVIDER", "fallback")
+    monkeypatch.setenv("ADMIN_PASSCODE", "demo123")
+
+    app_path = str(BASE_DIR / "streamlit_app.py")
+    at = AppTest.from_file(app_path, default_timeout=30).run()
+    at.switch_page("app_pages/admin_dashboard.py").run()
+    assert not at.exception
+    assert at.warning  # Locked banner shown
+    assert not at.metric  # KPIs hidden while locked
+
+    # Wrong passcode
+    at.text_input(key="admin_passcode_input").set_value("wrong").run()
+    unlock_btn = next(b for b in at.button if b.label == "Unlock")
+    unlock_btn.click().run()
+    assert at.error
+
+    # Correct passcode unlocks dashboard
+    at.text_input(key="admin_passcode_input").set_value("demo123").run()
+    unlock_btn = next(b for b in at.button if b.label == "Unlock")
+    unlock_btn.click().run()
+    assert not at.exception
+    assert len(at.metric) == 4

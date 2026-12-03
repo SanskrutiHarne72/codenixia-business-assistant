@@ -10,6 +10,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+.streamlit/secrets.toml
 
 # Runtime database & generated artifacts
 *.db
